@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { transcriptStatus } from "../server/stuck";
+import { listWithoutParentOutcome, transcriptStatus } from "../server/stuck";
 
 test("transcript status looks past large metadata tails and respects the latest decision", async () => {
   const dir = await mkdtemp(join(tmpdir(), "cleanup-transcript-"));
@@ -35,6 +35,27 @@ test("parent scan matches overlapping IDs and outcomes across chunks", async () 
     expect(await withoutParentOutcome(path, [{ toolUseId: "done" }, ...candidates])).toEqual([
       { toolUseId: "done" }, ...candidates.slice(0, 2),
     ]);
+  } finally {
+    await rm(dir, { force: true, recursive: true });
+  }
+});
+
+test("parent listing refreshes cached results after a write or candidate change", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "cleanup-cache-"));
+  try {
+    const path = join(dir, "parent.jsonl");
+    const id = "toolu_before";
+    const other = "toolu_after";
+    const outcome = `<tool-use-id>${id}</tool-use-id>`;
+    await writeFile(path, `${id} ${other} ${"x".repeat(outcome.length)}`);
+    expect(await listWithoutParentOutcome(path, [{ toolUseId: id }])).toEqual([{ toolUseId: id }]);
+    expect(await listWithoutParentOutcome(path, [{ toolUseId: id, fresh: true }])).toEqual([
+      { toolUseId: id, fresh: true },
+    ]);
+    expect(await listWithoutParentOutcome(path, [{ toolUseId: other }])).toEqual([{ toolUseId: other }]);
+    expect(await listWithoutParentOutcome(path, [{ toolUseId: id }])).toEqual([{ toolUseId: id }]);
+    await writeFile(path, `${id} ${other} ${outcome}`);
+    expect(await listWithoutParentOutcome(path, [{ toolUseId: id }])).toEqual([]);
   } finally {
     await rm(dir, { force: true, recursive: true });
   }

@@ -259,6 +259,54 @@ export async function withoutParentOutcome<T extends { toolUseId: string }>(
   return candidates.filter(({ toolUseId }) => declared.has(toolUseId));
 }
 
+const PARENT_CACHE_LIMIT = 32;
+const PARENT_CACHE_MAX_CANDIDATES = 8192;
+const parentScans = new Map<string, {
+  revision: string;
+  ids: string[];
+  unresolved: Set<string>;
+}>();
+
+async function transcriptRevision(file: string): Promise<string> {
+  const info = await stat(file, { bigint: true });
+  return `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+}
+
+/** The listing polls unchanged sessions. Purge uses withoutParentOutcome directly. */
+export async function listWithoutParentOutcome<T extends { toolUseId: string }>(
+  file: string,
+  candidates: T[],
+): Promise<T[]> {
+  if (candidates.length === 0 || candidates.length > PARENT_CACHE_MAX_CANDIDATES) {
+    return withoutParentOutcome(file, candidates);
+  }
+  const revision = await transcriptRevision(file);
+  const cached = parentScans.get(file);
+  parentScans.delete(file);
+  if (
+    cached?.revision === revision &&
+    cached.ids.length === candidates.length &&
+    candidates.every(({ toolUseId }, index) => toolUseId === cached.ids[index])
+  ) {
+    parentScans.set(file, cached);
+    return candidates.filter(({ toolUseId }) => cached.unresolved.has(toolUseId));
+  }
+
+  const result = await withoutParentOutcome(file, candidates);
+  if (revision === await transcriptRevision(file).catch(() => null)) {
+    parentScans.set(file, {
+      revision,
+      ids: candidates.map(({ toolUseId }) => toolUseId),
+      unresolved: new Set(result.map(({ toolUseId }) => toolUseId)),
+    });
+    if (parentScans.size > PARENT_CACHE_LIMIT) {
+      const oldest = parentScans.keys().next();
+      if (!oldest.done) parentScans.delete(oldest.value);
+    }
+  }
+  return result;
+}
+
 export async function listStuck(agents: ScanAgent[]): Promise<{ agents: StuckAgent[]; unresolved: number }> {
   const finder = new SessionFinder(await projectDirs());
   const now = Date.now();
@@ -270,7 +318,7 @@ export async function listStuck(agents: ScanAgent[]): Promise<{ agents: StuckAge
       unresolved += 1;
       continue;
     }
-    const stuck = await withoutParentOutcome(sessionFile, await staleUnfinished(sessionFile, now));
+    const stuck = await listWithoutParentOutcome(sessionFile, await staleUnfinished(sessionFile, now));
     if (stuck.length === 0) continue;
     stuckAgents.push({
       ...agent,
