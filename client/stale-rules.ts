@@ -71,17 +71,16 @@ export function workspaceDirectory(workspace: WorkspaceFacts): string {
   return workspace.workspaceDirectory ?? workspace.projectRootPath;
 }
 
-/** Age of the newest of the given times; null when none parses. */
-function newestAge(now: number, times: (string | null | undefined)[]): number | null {
-  const ages = times.map((iso) => ageMs(now, iso)).filter((ms) => ms !== null);
-  return ages.length > 0 ? Math.min(...ages) : null;
+function minAge(left: number | null, right: number | null): number | null {
+  if (left === null) return right;
+  return right === null ? left : Math.min(left, right);
 }
 
 export function staleAgents(agents: AgentFacts[], now: number): StaleItem[] {
   const out: StaleItem[] = [];
   for (const agent of agents) {
     if (agent.archivedAt || ACTIVE_AGENT_STATUSES.has(agent.status)) continue;
-    const age = newestAge(now, [agent.updatedAt, agent.lastUserMessageAt]);
+    const age = minAge(ageMs(now, agent.updatedAt), ageMs(now, agent.lastUserMessageAt));
     if (age === null || age < STALE_AFTER_MS) continue;
     out.push({
       id: agent.id,
@@ -120,18 +119,21 @@ export function staleWorkspaces(
   now: number,
 ): { stale: StaleItem[]; kept: KeptWorkspace[] } {
   const busy = new Set<string | null | undefined>();
-  const agentTimes = new Map<string, (string | null | undefined)[]>();
+  const agentAges = new Map<string, number>();
+  function recordAge(key: string | null | undefined, age: number) {
+    if (key && age < (agentAges.get(key) ?? Infinity)) agentAges.set(key, age);
+  }
   for (const agent of agents) {
     const live = !agent.archivedAt;
     if (live && ACTIVE_AGENT_STATUSES.has(agent.status)) {
       busy.add(agent.workspaceId);
       busy.add(agent.cwd);
     }
-    for (const key of [agent.workspaceId, agent.cwd]) {
-      if (!key) continue;
-      const times = agentTimes.get(key) ?? [];
-      times.push(agent.lastUserMessageAt, live ? agent.updatedAt : null);
-      agentTimes.set(key, times);
+    if (!agent.workspaceId && !agent.cwd) continue;
+    const age = minAge(ageMs(now, agent.lastUserMessageAt), live ? ageMs(now, agent.updatedAt) : null);
+    if (age !== null) {
+      recordAge(agent.workspaceId, age);
+      if (agent.cwd !== agent.workspaceId) recordAge(agent.cwd, age);
     }
   }
   const stale: StaleItem[] = [];
@@ -140,12 +142,10 @@ export function staleWorkspaces(
     const directory = workspaceDirectory(workspace);
     if (workspace.archivingAt || workspace.pinnedAt || busy.has(workspace.id) || busy.has(directory)) continue;
     const age =
-      newestAge(now, [
-        workspace.activityAt,
-        workspace.lastUserMessageAt,
-        ...(agentTimes.get(workspace.id) ?? []),
-        ...(agentTimes.get(directory) ?? []),
-      ]) ?? ageMs(now, workspace.createdAt);
+      minAge(
+        minAge(ageMs(now, workspace.activityAt), ageMs(now, workspace.lastUserMessageAt)),
+        minAge(agentAges.get(workspace.id) ?? null, agentAges.get(directory) ?? null),
+      ) ?? ageMs(now, workspace.createdAt);
     if (age === null || age < STALE_AFTER_MS) continue;
     const missing = missingPaths.has(directory);
     const reason = `${missing ? "folder missing, " : ""}no activity for ${formatAge(age)}`;
