@@ -112,12 +112,11 @@ export function worktreeRisk(workspace: WorkspaceFacts, missing: boolean): strin
  * archiving bumps its update time. A missing folder never overrides recent activity, and a
  * workspace with no known time at all is not offered.
  */
-export function staleWorkspaces(
+export function* staleWorkspaceCandidates(
   workspaces: WorkspaceFacts[],
   agents: AgentFacts[],
-  missingPaths: Set<string>,
   now: number,
-): { stale: StaleItem[]; kept: KeptWorkspace[] } {
+) {
   const busy = new Set<string | null | undefined>();
   const agentAges = new Map<string, number>();
   function recordAge(key: string | null | undefined, age: number) {
@@ -136,8 +135,6 @@ export function staleWorkspaces(
       if (agent.cwd !== agent.workspaceId) recordAge(agent.cwd, age);
     }
   }
-  const stale: StaleItem[] = [];
-  const kept: KeptWorkspace[] = [];
   for (const workspace of workspaces) {
     const directory = workspaceDirectory(workspace);
     if (workspace.archivingAt || workspace.pinnedAt || busy.has(workspace.id) || busy.has(directory)) continue;
@@ -147,6 +144,17 @@ export function staleWorkspaces(
         minAge(agentAges.get(workspace.id) ?? null, agentAges.get(directory) ?? null),
       ) ?? ageMs(now, workspace.createdAt);
     if (age === null || age < STALE_AFTER_MS) continue;
+    yield { workspace, directory, age };
+  }
+}
+
+export function classifyStaleWorkspaces(
+  candidates: Iterable<{ workspace: WorkspaceFacts; directory: string; age: number }>,
+  missingPaths: Set<string>,
+): { stale: StaleItem[]; kept: KeptWorkspace[] } {
+  const stale: StaleItem[] = [];
+  const kept: KeptWorkspace[] = [];
+  for (const { workspace, directory, age } of candidates) {
     const missing = missingPaths.has(directory);
     const reason = `${missing ? "folder missing, " : ""}no activity for ${formatAge(age)}`;
     const label = `${workspace.projectDisplayName} / ${workspace.name}`;
@@ -158,6 +166,15 @@ export function staleWorkspaces(
     stale.push({ id: workspace.id, label, detail: directory, reason });
   }
   return { stale, kept };
+}
+
+export function staleWorkspaces(
+  workspaces: WorkspaceFacts[],
+  agents: AgentFacts[],
+  missingPaths: Set<string>,
+  now: number,
+): { stale: StaleItem[]; kept: KeptWorkspace[] } {
+  return classifyStaleWorkspaces(staleWorkspaceCandidates(workspaces, agents, now), missingPaths);
 }
 
 /** A project with no active workspace; removing it archives nothing else. */

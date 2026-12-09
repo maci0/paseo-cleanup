@@ -6,8 +6,8 @@ import {
   type StaleItem,
   staleAgents,
   staleProjects,
-  staleWorkspaces,
-  workspaceDirectory,
+  classifyStaleWorkspaces,
+  staleWorkspaceCandidates,
 } from "./stale-rules";
 
 export type { KeptWorkspace, StaleItem } from "./stale-rules";
@@ -67,19 +67,24 @@ export function useStaleItems(enabled: boolean) {
         allWorkspaces(paseo),
         paseo.projects.list(),
       ]);
-      const paths = [
-        ...workspaces.map(workspaceDirectory),
-        ...projectList.projects.map((project) => project.projectRootPath),
-      ];
-      const { missing } = await missingPathsCall({ paths: [...new Set(paths)] });
-      const missingSet = new Set(missing);
       const now = Date.now();
-      const { stale, kept } = staleWorkspaces(workspaces, agents, missingSet, now);
+      const candidates = Array.from(staleWorkspaceCandidates(workspaces, agents, now));
+      const projects = staleProjects(projectList.projects, workspaces, new Set());
+      const paths = new Set<string>();
+      for (const candidate of candidates) paths.add(candidate.directory);
+      for (const project of projects) paths.add(project.detail);
+      const missingSet = paths.size
+        ? new Set((await missingPathsCall({ paths: [...paths] })).missing)
+        : new Set<string>();
+      const { stale, kept } = classifyStaleWorkspaces(candidates, missingSet);
+      for (const project of projects) {
+        if (missingSet.has(project.detail)) project.reason = "folder missing, no workspaces";
+      }
       return {
         agents: staleAgents(agents, now),
         workspaces: stale,
         keptWorkspaces: kept,
-        projects: staleProjects(projectList.projects, workspaces, missingSet),
+        projects,
       };
     },
   });
