@@ -27,7 +27,7 @@ test("parent scan matches overlapping IDs and outcomes across chunks", async () 
   try {
     const path = join(dir, "parent.jsonl");
     const ids = ["toolu_a", "toolu_ab", "toolu_done", "toolu_missing"];
-    const text = "x".repeat(256 * 1024 - 20) + "<tool-use-id>toolu_done</tool-use-id>\ntoolu_ab";
+    const text = "x".repeat(1024 * 1024 - 20) + "<tool-use-id>toolu_done</tool-use-id>\ntoolu_ab";
     await writeFile(path, text);
     const { withoutParentOutcome } = await import("../server/stuck");
     const candidates = ids.map((toolUseId) => ({ toolUseId }));

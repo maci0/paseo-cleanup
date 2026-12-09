@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { createReadStream, existsSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { appendFile, open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -202,11 +202,11 @@ export async function withoutParentOutcome<T extends { toolUseId: string }>(
   candidates: T[],
 ): Promise<T[]> {
   if (candidates.length === 0) return [];
-  const prefix = "toolu_";
-  const openTag = "<tool-use-id>";
-  const closeTag = "</tool-use-id>";
+  const prefix = Buffer.from("toolu_");
+  const openTag = Buffer.from("<tool-use-id>");
+  const closeTag = Buffer.from("</tool-use-id>");
   const sought = new Set(candidates.map(({ toolUseId }) => toolUseId));
-  if ([...sought].some((id) => !id.startsWith(prefix) || id.length > 128)) {
+  if ([...sought].some((id) => !/^toolu_[a-zA-Z0-9_-]{0,122}$/.test(id))) {
     // Older providers may use other IDs. Preserve literal matching for those transcripts.
     const parent = await readFile(sessionFile, "utf8");
     return candidates.filter(({ toolUseId }) =>
@@ -222,26 +222,39 @@ export async function withoutParentOutcome<T extends { toolUseId: string }>(
   }
   const overlap = longest + openTag.length + closeTag.length - 1;
   const declared = new Set<string>();
-  let carry = "";
-  const stream = createReadStream(sessionFile, { encoding: "utf8", highWaterMark: TAIL_BYTES });
-  for await (const chunk of stream as AsyncIterable<string>) {
-    const text = carry + chunk;
-    for (let at = text.indexOf(prefix); at !== -1; at = text.indexOf(prefix, at + 1)) {
-      for (const length of lengths) {
-        const end = at + length;
-        if (end > text.length) continue;
-        const id = text.slice(at, end);
-        if (!sought.has(id)) continue;
-        if (at >= openTag.length && text.startsWith(openTag, at - openTag.length) && text.startsWith(closeTag, end)) {
-          sought.delete(id);
-          declared.delete(id);
-          if (sought.size === 0) return [];
-        } else {
-          declared.add(id);
+  const buffer = Buffer.allocUnsafe(1024 * 1024);
+  const handle = await open(sessionFile, "r");
+  let carried = 0;
+  try {
+    while (true) {
+      const { bytesRead } = await handle.read(buffer, carried, buffer.length - carried, null);
+      if (!bytesRead) break;
+      const length = carried + bytesRead;
+      const bytes = buffer.subarray(0, length);
+      for (let at = bytes.indexOf(prefix); at !== -1; at = bytes.indexOf(prefix, at + 1)) {
+        for (const idLength of lengths) {
+          const end = at + idLength;
+          if (end > length) continue;
+          const id = bytes.toString("latin1", at, end);
+          if (!sought.has(id)) continue;
+          if (
+            at >= openTag.length &&
+            bytes.subarray(at - openTag.length, at).equals(openTag) &&
+            bytes.subarray(end, end + closeTag.length).equals(closeTag)
+          ) {
+            sought.delete(id);
+            declared.delete(id);
+            if (sought.size === 0) return [];
+          } else {
+            declared.add(id);
+          }
         }
       }
+      carried = Math.min(length, overlap);
+      buffer.copyWithin(0, length - carried, length);
     }
-    carry = text.slice(-overlap);
+  } finally {
+    await handle.close();
   }
   return candidates.filter(({ toolUseId }) => declared.has(toolUseId));
 }
