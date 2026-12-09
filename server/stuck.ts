@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import { appendFile, open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -197,15 +197,55 @@ async function staleUnfinished(sessionFile: string, now: number): Promise<Candid
  * Keeps candidates the parent declared (its Task tool_use id appears) and recorded no outcome for
  * (no task notification carries that tool_use id). Read only when candidates exist.
  */
-async function withoutParentOutcome(sessionFile: string, candidates: Candidate[]): Promise<Candidate[]> {
+export async function withoutParentOutcome<T extends { toolUseId: string }>(
+  sessionFile: string,
+  candidates: T[],
+): Promise<T[]> {
   if (candidates.length === 0) return [];
-  const parent = await readFile(sessionFile, "utf8");
-  return candidates.filter(
-    (candidate) =>
-      parent.includes(candidate.toolUseId) &&
-      !parent.includes(`<tool-use-id>${candidate.toolUseId}</tool-use-id>`),
-  );
+  const prefix = "toolu_";
+  const openTag = "<tool-use-id>";
+  const closeTag = "</tool-use-id>";
+  const sought = new Set(candidates.map(({ toolUseId }) => toolUseId));
+  if ([...sought].some((id) => !id.startsWith(prefix) || id.length > 128)) {
+    // Older providers may use other IDs. Preserve literal matching for those transcripts.
+    const parent = await readFile(sessionFile, "utf8");
+    return candidates.filter(({ toolUseId }) =>
+      parent.includes(toolUseId) && !parent.includes(`${openTag}${toolUseId}${closeTag}`),
+    );
+  }
+
+  const lengths = new Set<number>();
+  let longest = 0;
+  for (const id of sought) {
+    lengths.add(id.length);
+    longest = Math.max(longest, id.length);
+  }
+  const overlap = longest + openTag.length + closeTag.length - 1;
+  const declared = new Set<string>();
+  let carry = "";
+  const stream = createReadStream(sessionFile, { encoding: "utf8", highWaterMark: TAIL_BYTES });
+  for await (const chunk of stream as AsyncIterable<string>) {
+    const text = carry + chunk;
+    for (let at = text.indexOf(prefix); at !== -1; at = text.indexOf(prefix, at + 1)) {
+      for (const length of lengths) {
+        const end = at + length;
+        if (end > text.length) continue;
+        const id = text.slice(at, end);
+        if (!sought.has(id)) continue;
+        if (at >= openTag.length && text.startsWith(openTag, at - openTag.length) && text.startsWith(closeTag, end)) {
+          sought.delete(id);
+          declared.delete(id);
+          if (sought.size === 0) return [];
+        } else {
+          declared.add(id);
+        }
+      }
+    }
+    carry = text.slice(-overlap);
+  }
+  return candidates.filter(({ toolUseId }) => declared.has(toolUseId));
 }
+
 export async function listStuck(agents: ScanAgent[]): Promise<{ agents: StuckAgent[]; unresolved: number }> {
   const finder = new SessionFinder(await projectDirs());
   const now = Date.now();
