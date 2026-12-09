@@ -92,32 +92,24 @@ function userTexts(entry: { message?: { content?: unknown } }): string[] {
   );
 }
 
-/**
- * Same fallback rule as Paseo's Claude replay: the last assistant entry completes on end_turn, the
- * last user text cancels when it is the interrupt placeholder. `decided` is false when no such
- * entry appeared, so a caller reading only a tail knows to read the whole file.
- */
-function childStatus(lines: string[]): { status: ChildStatus; decided: boolean } {
-  let status: ChildStatus = null;
-  let decided = false;
-  for (const line of lines) {
-    let entry: { type?: string; message?: { stop_reason?: string; content?: unknown } };
-    try {
-      entry = JSON.parse(line);
-    } catch {
-      continue; // the partial first line of a tail
-    }
-    if (entry.type === "assistant") {
-      status = entry.message?.stop_reason === "end_turn" ? "completed" : null;
-      decided = true;
-    } else if (entry.type === "user") {
-      const texts = userTexts(entry);
-      if (texts.length === 0) continue;
-      status = texts.some((text) => INTERRUPT_PATTERN.test(text.trim())) ? "canceled" : null;
-      decided = true;
+/** The latest assistant or user-text entry determines the child's outcome. */
+function childStatus(line: string): { status: ChildStatus } | undefined {
+  let entry: { type?: string; message?: { stop_reason?: string; content?: unknown } } | null;
+  try {
+    entry = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  if (entry?.type === "assistant") {
+    return { status: entry.message?.stop_reason === "end_turn" ? "completed" : null };
+  }
+  if (entry?.type === "user") {
+    const texts = userTexts(entry);
+    if (texts.length) {
+      return { status: texts.some((text) => INTERRUPT_PATTERN.test(text.trim())) ? "canceled" : null };
     }
   }
-  return { status, decided };
+  return undefined;
 }
 
 async function readTail(file: string, size: number): Promise<string> {
@@ -132,10 +124,36 @@ async function readTail(file: string, size: number): Promise<string> {
   }
 }
 
-async function transcriptStatus(file: string, size: number): Promise<ChildStatus> {
-  const tail = childStatus((await readTail(file, size)).split("\n").filter(Boolean));
-  if (tail.decided || size <= TAIL_BYTES) return tail.status;
-  return childStatus((await readFile(file, "utf8")).split("\n").filter(Boolean)).status;
+export async function transcriptStatus(file: string, size: number): Promise<ChildStatus> {
+  const handle = await open(file, "r");
+  let remainder: Buffer[] = [];
+  try {
+    for (let end = size; end > 0; ) {
+      const start = Math.max(0, end - TAIL_BYTES);
+      const buffer = Buffer.allocUnsafe(end - start);
+      let length = 0;
+      while (length < buffer.length) {
+        const { bytesRead } = await handle.read(buffer, length, buffer.length - length, start + length);
+        if (!bytesRead) break;
+        length += bytesRead;
+      }
+      let lineEnd = length;
+      for (let i = length - 1; i >= 0; i--) {
+        if (buffer[i] !== 10) continue;
+        const head = buffer.subarray(i + 1, lineEnd);
+        const line = remainder.length ? Buffer.concat([...remainder, head].reverse()) : head;
+        remainder = [];
+        const outcome = childStatus(line.toString("utf8"));
+        if (outcome) return outcome.status;
+        lineEnd = i;
+      }
+      if (lineEnd) remainder.push(buffer.subarray(0, lineEnd));
+      end = start;
+    }
+    return childStatus(Buffer.concat(remainder.reverse()).toString("utf8"))?.status ?? null;
+  } finally {
+    await handle.close();
+  }
 }
 
 /** Subagents of one session with no outcome of their own and no recent write. */
