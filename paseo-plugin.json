@@ -2,7 +2,7 @@
   "id": "paseo-cleanup",
   "name": "Cleanup",
   "icon": "assets/icon.png",
-  "media": [],
+  "media": ["assets/cleanup-en.png"],
   "requirements": {
     "paseo": ">=0.15.4"
   }
