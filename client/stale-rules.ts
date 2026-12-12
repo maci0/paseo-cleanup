@@ -8,6 +8,8 @@ export interface AgentFacts {
   provider: string;
   cwd: string | null;
   status: string;
+  waitingOn?: number | null;
+  backgroundWork?: { count: number; runningCount?: number } | null;
   updatedAt: string;
   lastUserMessageAt?: string | null;
   archivedAt?: string | null;
@@ -56,6 +58,10 @@ export interface KeptWorkspace {
 
 const ACTIVE_AGENT_STATUSES = new Set(["running", "initializing"]);
 
+function isActive(agent: AgentFacts): boolean {
+  return ACTIVE_AGENT_STATUSES.has(agent.status) || (agent.waitingOn ?? agent.backgroundWork?.runningCount ?? agent.backgroundWork?.count ?? 0) > 0;
+}
+
 function ageMs(now: number, iso: string | null | undefined): number | null {
   if (!iso) return null;
   const time = Date.parse(iso);
@@ -79,7 +85,7 @@ function minAge(left: number | null, right: number | null): number | null {
 export function staleAgents(agents: AgentFacts[], now: number): StaleItem[] {
   const out: StaleItem[] = [];
   for (const agent of agents) {
-    if (agent.archivedAt || ACTIVE_AGENT_STATUSES.has(agent.status)) continue;
+    if (agent.archivedAt || isActive(agent)) continue;
     const age = minAge(ageMs(now, agent.updatedAt), ageMs(now, agent.lastUserMessageAt));
     if (age === null || age < STALE_AFTER_MS) continue;
     out.push({
@@ -124,7 +130,7 @@ export function* staleWorkspaceCandidates(
   }
   for (const agent of agents) {
     const live = !agent.archivedAt;
-    if (live && ACTIVE_AGENT_STATUSES.has(agent.status)) {
+    if (live && isActive(agent)) {
       busy.add(agent.workspaceId);
       busy.add(agent.cwd);
     }

@@ -47,6 +47,18 @@ describe("staleAgents", () => {
   });
 });
 
+it("keeps waiting agents and their workspaces out of the stale scan", () => {
+  const agents = [
+    agent({ id: "waiting", workspaceId: "waiting", waitingOn: 2 }),
+    agent({ id: "legacy", workspaceId: "legacy", backgroundWork: { count: 1 } }),
+    agent({ id: "settled", workspaceId: "settled", waitingOn: 0, backgroundWork: { count: 1 } }),
+  ];
+  const workspaces = agents.map(({ id }) => workspace({ id, workspaceDirectory: `/work/${id}` }));
+
+  expect(staleAgents(agents, NOW).map(({ id }) => id)).toEqual(["settled"]);
+  expect(staleWorkspaces(workspaces, agents, new Set(), NOW).stale.map(({ id }) => id)).toEqual(["settled"]);
+});
+
 describe("worktreeRisk", () => {
   it("refuses a dirty, unknown or ahead worktree and allows a clean one", () => {
     expect(worktreeRisk(workspace({ gitRuntime: { ...cleanWorktree, isDirty: true } }), false)).toBe(
