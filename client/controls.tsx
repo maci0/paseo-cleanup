@@ -62,10 +62,13 @@ export function Button(props: {
   label: string;
   accessibilityLabel?: string;
   icon?: string;
+  /** Shows that what the button started goes on, in place of its icon. */
+  busy?: boolean;
   disabled?: boolean;
   onPress(): void;
 }) {
   const { styles } = props;
+  const color = styles.buttonLabel.color;
   return (
     <Pressable
       accessibilityRole="button"
@@ -74,7 +77,8 @@ export function Button(props: {
       style={({ pressed }) => [styles.button, (pressed || props.disabled) && styles.faded]}
       onPress={props.onPress}
     >
-      {props.icon ? <Icon name={props.icon} size={ICON_SIZE} color={styles.buttonLabel.color} /> : null}
+      {props.busy ? <ActivityIndicator size={ICON_SIZE} color={color} /> : null}
+      {props.icon && !props.busy ? <Icon name={props.icon} size={ICON_SIZE} color={color} /> : null}
       <Text numberOfLines={1} style={styles.buttonLabel}>
         {props.label}
       </Text>
@@ -113,6 +117,11 @@ export function Section(props: {
 export function Row(props: { styles: Styles; first?: boolean; children: ReactNode }) {
   const { styles, first = false } = props;
   return <View style={first ? styles.row : [styles.row, styles.ruled]}>{props.children}</View>;
+}
+
+/** What went wrong, without the name of the error's class. */
+export function errorText(error: unknown): string {
+  return error instanceof Error && error.message ? error.message : String(error);
 }
 
 export type NoteKind = "done" | "busy" | "error" | "kept" | "info";

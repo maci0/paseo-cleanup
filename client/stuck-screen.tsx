@@ -6,7 +6,7 @@ import { Fragment, useMemo } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { deleteProjectRpc } from "../shared/cleanup";
 import { purgeStuckRpc, type StuckAgent } from "../shared/purge";
-import { Button, createStyles, Note, Row, Section } from "./controls";
+import { Button, createStyles, errorText, Note, Row, Section } from "./controls";
 import { StaleSection } from "./stale-section";
 import { STALE_QUERY_KEY, useStaleItems } from "./stale";
 import { STUCK_QUERY_KEY, useStuckSubagents } from "./stuck-query";
@@ -46,6 +46,7 @@ export function StuckScreen({ theme, layout }: PluginScreenProps) {
     },
     onSettled: refresh,
   });
+  const scan = useMutation({ mutationFn: () => Promise.all([stuck.refetch(), stale.refetch()]) });
   const reload = useMutation({
     mutationFn: (agentId: string) => paseo.agents.ref(agentId).reload(),
     onSettled: refresh,
@@ -116,7 +117,16 @@ export function StuckScreen({ theme, layout }: PluginScreenProps) {
         title="Stuck subagents"
         count={count}
         hint="No outcome in their transcript and silent for over an hour. Purging marks them as interrupted, and Paseo then shows them as canceled."
-        action={<Button styles={styles} icon="RefreshCw" label="Rescan" disabled={busy} onPress={refresh} />}
+        action={
+          <Button
+            styles={styles}
+            icon="RefreshCw"
+            label="Rescan"
+            busy={scan.isPending}
+            disabled={busy || scan.isPending}
+            onPress={() => scan.mutate()}
+          />
+        }
       >
         {stuck.isPending ? <Note styles={styles} first kind="busy" text="Scanning" /> : null}
         {stuck.data && agents.length === 0 ? (
@@ -124,7 +134,7 @@ export function StuckScreen({ theme, layout }: PluginScreenProps) {
         ) : null}
         {agents.map(renderAgent)}
         {errors.map((error) => (
-          <Note key={String(error)} styles={styles} first={!stuck.data} kind="error" text={String(error)} />
+          <Note key={String(error)} styles={styles} first={!stuck.data} kind="error" text={errorText(error)} />
         ))}
         {purgeNote ? <Note styles={styles} kind="info" text={purgeNote} /> : null}
         {unresolved > 0 ? (
@@ -133,7 +143,7 @@ export function StuckScreen({ theme, layout }: PluginScreenProps) {
       </Section>
       {stale.error ? (
         <View style={styles.card}>
-          <Note styles={styles} first kind="error" text={String(stale.error)} />
+          <Note styles={styles} first kind="error" text={errorText(stale.error)} />
         </View>
       ) : null}
       {stale.data || stale.isPending ? (

@@ -1,13 +1,15 @@
 import { useMutation } from "@tanstack/react-query";
 import { Text, View } from "react-native";
-import { Button, Note, Row, Section, type Styles } from "./controls";
+import { Button, errorText, Note, Row, Section, type Styles } from "./controls";
 import type { KeptWorkspace, StaleItem } from "./stale";
+
+const PAST = { Archive: "Archived", Remove: "Removed" } as const;
 
 interface StaleSectionProps {
   styles: Styles;
   title: string;
   hint: string;
-  verb: string;
+  verb: keyof typeof PAST;
   /** Undefined until the first scan is back. */
   items?: StaleItem[];
   kept?: KeptWorkspace[];
@@ -20,6 +22,7 @@ interface StaleSectionProps {
 
 export function StaleSection(props: StaleSectionProps) {
   const { styles, title, hint, verb, items, kept = [], clean, rescan, onDone } = props;
+  const labels = new Map(items?.map((item) => [item.id, item.label]));
   const run = useMutation({
     mutationFn: async (ids: string[]) => {
       const current = new Set((await rescan()).map((item) => item.id));
@@ -29,7 +32,7 @@ export function StaleSection(props: StaleSectionProps) {
         try {
           await clean(id);
         } catch (error) {
-          failed.push(`${id}: ${String(error)}`);
+          failed.push(`${labels.get(id) ?? id}: ${errorText(error)}`);
         }
       }
       return { done: ids.length - skipped.length - failed.length, skipped: skipped.length, failed };
@@ -71,12 +74,12 @@ export function StaleSection(props: StaleSectionProps) {
         <Note key={entry.id} styles={styles} kind="kept" text={entry.label} hint={entry.reason} />
       ))}
       {run.isPending ? <Note styles={styles} kind="busy" text="Working" /> : null}
-      {run.error ? <Note styles={styles} kind="error" text={String(run.error)} /> : null}
-      {run.data ? (
+      {run.error ? <Note styles={styles} kind="error" text={errorText(run.error)} /> : null}
+      {run.data && (run.data.done > 0 || run.data.skipped > 0) ? (
         <Note
           styles={styles}
           kind="info"
-          text={`${verb}: ${run.data.done} done, ${run.data.skipped} skipped as no longer stale`}
+          text={`${PAST[verb]} ${run.data.done}${run.data.skipped ? `, skipped ${run.data.skipped} (no longer stale)` : ""}`}
         />
       ) : null}
       {run.data?.failed.map((line) => (
