@@ -1,10 +1,12 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { usePaseo, useRpc } from "@getpaseo/plugin/client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useMemo } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
-import { purgeStuckRpc, type StuckAgent } from "../shared/purge";
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { Fragment, useMemo } from "react";
+import { ScrollView, Text, View } from "react-native";
 import { deleteProjectRpc } from "../shared/cleanup";
+import { purgeStuckRpc, type StuckAgent } from "../shared/purge";
+import { Button, createStyles, Note, Row, Section } from "./controls";
 import { StaleSection } from "./stale-section";
 import { STALE_QUERY_KEY, useStaleItems } from "./stale";
 import { STUCK_QUERY_KEY, useStuckSubagents } from "./stuck-query";
@@ -49,124 +51,120 @@ export function StuckScreen({ theme, layout }: PluginScreenProps) {
     onSettled: refresh,
   });
 
-  const styles = useMemo(
-    () => ({
-      screen: { flex: 1, backgroundColor: theme.colors.surface0 },
-      body: { padding: layout.compact ? 16 : 24, gap: layout.compact ? 12 : 16 },
-      text: { color: theme.colors.foreground },
-      muted: { color: theme.colors.foregroundMuted },
-      error: { color: theme.colors.statusDanger },
-      card: {
-        padding: 12,
-        gap: 8,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface1,
-      },
-      row: { flexDirection: "row" as const, flexWrap: "wrap" as const, gap: 8 },
-      button: { paddingVertical: 8, paddingHorizontal: 12, borderRadius: 6, backgroundColor: theme.colors.accent },
-      buttonText: { color: theme.colors.accentForeground },
-      quiet: { paddingVertical: 8, paddingHorizontal: 12, borderRadius: 6, backgroundColor: theme.colors.surface2 },
-    }),
-    [theme, layout.compact],
-  );
+  const styles = useMemo(() => createStyles(theme, layout), [theme, layout]);
 
   const busy = purge.isPending || reload.isPending;
 
-  const renderAgent = (agent: StuckAgent) => (
-    <View key={agent.agentId} style={styles.card}>
-      <Text style={styles.text}>{agent.title ?? agent.agentId}</Text>
-      {agent.cwd ? <Text style={styles.muted}>{agent.cwd}</Text> : null}
-      {agent.subagents.map((sub) => (
-        <Text key={sub.taskId} style={styles.muted}>
-          {`• ${sub.title} (${sub.taskId}), silent ${formatIdle(sub.idleMs)}`}
-        </Text>
-      ))}
-      <View style={styles.row}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Purge ${agent.subagents.length} stuck subagents`}
-          disabled={busy}
-          style={styles.button}
-          onPress={() => purge.mutate(agent)}
-        >
-          <Text style={styles.buttonText}>{`Purge ${agent.subagents.length}`}</Text>
-        </Pressable>
-        {agent.running ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Reload agent now, interrupting its running turn"
+  const agents = stuck.data?.agents ?? [];
+  const count = agents.reduce((total, agent) => total + agent.subagents.length, 0);
+  const unresolved = stuck.data?.unresolved ?? 0;
+  const errors = [stuck.error, purge.error, reload.error].filter((error) => error !== null);
+
+  const renderAgent = (agent: StuckAgent, index: number) => {
+    const place = [agent.cwd, agent.running ? "running, a reload interrupts its turn" : null];
+    return (
+      <Fragment key={agent.agentId}>
+        <Row styles={styles} first={index === 0}>
+          <View style={styles.lines}>
+            <Text numberOfLines={1} style={styles.title}>
+              {agent.title ?? agent.agentId}
+            </Text>
+            <Text numberOfLines={1} style={styles.hint}>
+              {place.filter(Boolean).join(" · ")}
+            </Text>
+          </View>
+          {agent.running ? (
+            <Button
+              styles={styles}
+              label="Reload agent"
+              accessibilityLabel="Reload agent now, interrupting its running turn"
+              disabled={busy}
+              onPress={() => reload.mutate(agent.agentId)}
+            />
+          ) : null}
+          <Button
+            styles={styles}
+            label={`Purge ${agent.subagents.length}`}
+            accessibilityLabel={`Purge ${agent.subagents.length} stuck subagents`}
             disabled={busy}
-            style={styles.quiet}
-            onPress={() => reload.mutate(agent.agentId)}
-          >
-            <Text style={styles.text}>Reload agent (interrupts its turn)</Text>
-          </Pressable>
-        ) : null}
-      </View>
-    </View>
-  );
+            onPress={() => purge.mutate(agent)}
+          />
+        </Row>
+        {agent.subagents.map((sub) => (
+          <Row key={sub.taskId} styles={styles}>
+            <Icon name="Bot" size={14} color={theme.colors.foregroundMuted} />
+            <Text numberOfLines={1} style={[styles.text, styles.grow]}>
+              {sub.title}
+            </Text>
+            <Text style={styles.hint}>{`${sub.taskId} · silent ${formatIdle(sub.idleMs)}`}</Text>
+          </Row>
+        ))}
+      </Fragment>
+    );
+  };
 
   const purgeNote = purge.data
     ? purge.data.reloaded
-      ? `Purged ${purge.data.purged}; the agent was reloaded.`
+      ? `Purged ${purge.data.purged} and reloaded the agent`
       : `Purged ${purge.data.purged}. The agent is running, so the track updates at its next reload.`
     : null;
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.body}>
-      <Text style={styles.muted}>
-        Subagents whose Claude transcript has no outcome and has been silent for over an hour. Purging
-        records Claude's own interrupt marker in each transcript, so Paseo shows them as canceled.
-      </Text>
-      <View style={styles.row}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Rescan" disabled={busy} style={styles.quiet} onPress={refresh}>
-          <Text style={styles.text}>Rescan</Text>
-        </Pressable>
-      </View>
-      {stuck.isPending ? <Text style={styles.muted}>Scanning…</Text> : null}
-      {stuck.error ? <Text style={styles.error}>{String(stuck.error)}</Text> : null}
-      {purge.error ? <Text style={styles.error}>{String(purge.error)}</Text> : null}
-      {reload.error ? <Text style={styles.error}>{String(reload.error)}</Text> : null}
-      {purgeNote ? <Text style={styles.text}>{purgeNote}</Text> : null}
-      {stuck.data && stuck.data.agents.length === 0 ? <Text style={styles.text}>No stuck subagents.</Text> : null}
-      {stuck.data?.agents.map(renderAgent)}
-      {stuck.data && stuck.data.unresolved > 0 ? (
-        <Text style={styles.muted}>{`${stuck.data.unresolved} Claude agents had no session transcript to scan.`}</Text>
+    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+      <Section
+        styles={styles}
+        title="Stuck subagents"
+        count={count}
+        hint="No outcome in their transcript and silent for over an hour. Purging marks them as interrupted, and Paseo then shows them as canceled."
+        action={<Button styles={styles} icon="RefreshCw" label="Rescan" disabled={busy} onPress={refresh} />}
+      >
+        {stuck.isPending ? <Note styles={styles} first kind="busy" text="Scanning" /> : null}
+        {stuck.data && agents.length === 0 ? (
+          <Note styles={styles} first kind="done" text="No stuck subagents" />
+        ) : null}
+        {agents.map(renderAgent)}
+        {errors.map((error) => (
+          <Note key={String(error)} styles={styles} first={!stuck.data} kind="error" text={String(error)} />
+        ))}
+        {purgeNote ? <Note styles={styles} kind="info" text={purgeNote} /> : null}
+        {unresolved > 0 ? (
+          <Note styles={styles} kind="info" text={`${unresolved} Claude agents had no session transcript to scan`} />
+        ) : null}
+      </Section>
+      {stale.error ? (
+        <View style={styles.card}>
+          <Note styles={styles} first kind="error" text={String(stale.error)} />
+        </View>
       ) : null}
-      <Text style={styles.muted}>
-        Agents and workspaces with no activity for 7 days, and projects with no workspaces. Archiving keeps
-        an agent or workspace in history. A worktree with uncommitted or unmerged work is never offered.
-      </Text>
-      {stale.isPending ? <Text style={styles.muted}>Scanning agents, workspaces and projects…</Text> : null}
-      {stale.error ? <Text style={styles.error}>{String(stale.error)}</Text> : null}
-      {stale.data ? (
+      {stale.data || stale.isPending ? (
         <>
           <StaleSection
-            theme={theme}
+            styles={styles}
             title="Stale agents"
+            hint="Not used for 7 days. An archived agent stays in history."
             verb="Archive"
-            items={stale.data.agents}
+            items={stale.data?.agents}
             clean={(id) => paseo.agents.ref(id).archive()}
             rescan={async () => (await rescan()).agents}
             onDone={refresh}
           />
           <StaleSection
-            theme={theme}
+            styles={styles}
             title="Stale workspaces"
+            hint="Not used for 7 days. A worktree with uncommitted or unmerged work is never offered."
             verb="Archive"
-            items={stale.data.workspaces}
-            kept={stale.data.keptWorkspaces}
+            items={stale.data?.workspaces}
+            kept={stale.data?.keptWorkspaces}
             clean={(id) => paseo.workspaces.archive(id)}
             rescan={async () => (await rescan()).workspaces}
             onDone={refresh}
           />
           <StaleSection
-            theme={theme}
+            styles={styles}
             title="Stale projects"
+            hint="No workspaces left. Removing a project keeps its folder."
             verb="Remove"
-            items={stale.data.projects}
+            items={stale.data?.projects}
             clean={(id) => deleteProject({ projectId: id })}
             rescan={async () => (await rescan()).projects}
             onDone={refresh}

@@ -1,6 +1,7 @@
 {
   "id": "paseo-cleanup",
   "name": "Cleanup",
+  "description": "Clear stuck subagents, and agents, workspaces and projects that nobody uses any more.",
   "icon": "assets/icon.png",
   "media": [],
   "requirements": {

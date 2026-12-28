@@ -1,14 +1,15 @@
-import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useMutation } from "@tanstack/react-query";
-import { useMemo } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Text, View } from "react-native";
+import { Button, Note, Row, Section, type Styles } from "./controls";
 import type { KeptWorkspace, StaleItem } from "./stale";
 
 interface StaleSectionProps {
-  theme: PluginScreenProps["theme"];
+  styles: Styles;
   title: string;
+  hint: string;
   verb: string;
-  items: StaleItem[];
+  /** Undefined until the first scan is back. */
+  items?: StaleItem[];
   kept?: KeptWorkspace[];
   /** Cleans one item; the section runs them one at a time. */
   clean(id: string): Promise<unknown>;
@@ -17,7 +18,8 @@ interface StaleSectionProps {
   onDone(): void;
 }
 
-export function StaleSection({ theme, title, verb, items, kept = [], clean, rescan, onDone }: StaleSectionProps) {
+export function StaleSection(props: StaleSectionProps) {
+  const { styles, title, hint, verb, items, kept = [], clean, rescan, onDone } = props;
   const run = useMutation({
     mutationFn: async (ids: string[]) => {
       const current = new Set((await rescan()).map((item) => item.id));
@@ -34,76 +36,52 @@ export function StaleSection({ theme, title, verb, items, kept = [], clean, resc
     },
     onSettled: onDone,
   });
-  const styles = useMemo(
-    () => ({
-      card: {
-        padding: 12,
-        gap: 6,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface1,
-      },
-      title: { color: theme.colors.foreground, fontWeight: "600" as const },
-      text: { color: theme.colors.foreground },
-      muted: { color: theme.colors.foregroundMuted },
-      error: { color: theme.colors.statusDanger },
-      item: { flexDirection: "row" as const, alignItems: "center" as const, gap: 8 },
-      itemText: { flex: 1, gap: 2 },
-      button: { paddingVertical: 6, paddingHorizontal: 10, borderRadius: 6, backgroundColor: theme.colors.accent },
-      buttonText: { color: theme.colors.accentForeground },
-      quiet: { paddingVertical: 6, paddingHorizontal: 10, borderRadius: 6, backgroundColor: theme.colors.surface2 },
-    }),
-    [theme],
-  );
+  const count = items?.length ?? 0;
+  const cleanAll =
+    items && count > 1 ? (
+      <Button
+        styles={styles}
+        label={`${verb} all ${count}`}
+        disabled={run.isPending}
+        onPress={() => run.mutate(items.map((item) => item.id))}
+      />
+    ) : null;
   return (
-    <View style={styles.card}>
-      <View style={styles.item}>
-        <Text style={[styles.title, { flex: 1 }]}>{`${title} (${items.length})`}</Text>
-        {items.length > 1 ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${verb} all ${items.length}`}
-            disabled={run.isPending}
-            style={styles.button}
-            onPress={() => run.mutate(items.map((item) => item.id))}
-          >
-            <Text style={styles.buttonText}>{`${verb} all ${items.length}`}</Text>
-          </Pressable>
-        ) : null}
-      </View>
-      {items.length === 0 ? <Text style={styles.muted}>Nothing stale.</Text> : null}
-      {items.map((item) => (
-        <View key={item.id} style={styles.item}>
-          <View style={styles.itemText}>
-            <Text style={styles.text}>{item.label}</Text>
-            <Text style={styles.muted}>{`${item.reason} · ${item.detail}`}</Text>
+    <Section styles={styles} title={title} count={count} hint={hint} action={cleanAll}>
+      {!items ? <Note styles={styles} first kind="busy" text="Scanning" /> : null}
+      {items && count === 0 ? <Note styles={styles} first kind="done" text="Nothing stale" /> : null}
+      {items?.map((item, index) => (
+        <Row key={item.id} styles={styles} first={index === 0}>
+          <View style={styles.lines}>
+            <Text numberOfLines={1} style={styles.text}>
+              {item.label}
+            </Text>
+            <Text numberOfLines={1} style={styles.hint}>{`${item.reason} · ${item.detail}`}</Text>
           </View>
-          <Pressable
-            accessibilityRole="button"
+          <Button
+            styles={styles}
+            label={verb}
             accessibilityLabel={`${verb} ${item.label}`}
             disabled={run.isPending}
-            style={styles.quiet}
             onPress={() => run.mutate([item.id])}
-          >
-            <Text style={styles.text}>{verb}</Text>
-          </Pressable>
-        </View>
+          />
+        </Row>
       ))}
       {kept.map((entry) => (
-        <Text key={entry.id} style={styles.muted}>{`${entry.label}: ${entry.reason}`}</Text>
+        <Note key={entry.id} styles={styles} kind="kept" text={entry.label} hint={entry.reason} />
       ))}
-      {run.isPending ? <Text style={styles.muted}>Working…</Text> : null}
+      {run.isPending ? <Note styles={styles} kind="busy" text="Working" /> : null}
+      {run.error ? <Note styles={styles} kind="error" text={String(run.error)} /> : null}
       {run.data ? (
-        <Text style={styles.text}>
-          {`${verb}: ${run.data.done} done, ${run.data.skipped} skipped as no longer stale.`}
-        </Text>
+        <Note
+          styles={styles}
+          kind="info"
+          text={`${verb}: ${run.data.done} done, ${run.data.skipped} skipped as no longer stale`}
+        />
       ) : null}
       {run.data?.failed.map((line) => (
-        <Text key={line} style={styles.error}>
-          {line}
-        </Text>
+        <Note key={line} styles={styles} kind="error" text={line} />
       ))}
-    </View>
+    </Section>
   );
 }
