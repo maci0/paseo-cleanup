@@ -4,6 +4,12 @@
   "description": "Clear stuck subagents, and agents, workspaces and projects that nobody uses any more.",
   "icon": "assets/icon.png",
   "media": [],
+  "managerActions": {
+    "stuck.list": { "description": "Find subagents that hang in the given agents.", "effect": "read" },
+    "stuck.purge": { "description": "Clear hanging subagents of one agent by task ID." },
+    "cleanup.missing_paths": { "description": "List which of the given folders no longer exist on the host.", "effect": "read" },
+    "cleanup.delete_project": { "description": "Remove a project from Paseo. Use it only for projects without active workspaces." }
+  },
   "requirements": {
     "paseo": ">=0.15.4"
   }
