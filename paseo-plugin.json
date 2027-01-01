@@ -3,7 +3,7 @@
   "name": "Cleanup",
   "description": "Clear stuck subagents, and agents, workspaces and projects that nobody uses any more.",
   "icon": "assets/icon.png",
-  "media": [],
+  "media": ["assets/screenshot-scan.png"],
   "managerActions": {
     "stuck.list": { "description": "Find subagents that hang in the given agents.", "effect": "read" },
     "stuck.purge": { "description": "Clear hanging subagents of one agent by task ID." },
